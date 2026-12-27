@@ -52,7 +52,7 @@ small,.base,dt,#next,#hint,output,#readingKey summary {font:var(--mono); letter-
 header,.mark,nav,.tools,.base,.base a,.gesture,#semanticToggle {display:flex; align-items:center}
 header {position:fixed; inset:0 0 auto; height:var(--bar); padding:0 5vw; z-index:5; justify-content:space-between; background:linear-gradient(#04060df5,#060911ed); border-bottom:1px solid #d3dfff18; font-size:14px}
 .mark {gap:8px; width:210px; margin-left:-6px}
-.mark svg {width:58px; height:58px; color:var(--accent); flex:none}
+.mark svg {width:64px; height:64px; color:var(--accent); flex:none}
 #next {white-space:nowrap; font-size:10px; letter-spacing:.06em}
 .mark:hover svg {color:white; filter:drop-shadow(0 0 6px #92aaff88)}
 nav {gap:clamp(16px,2.4vw,47px); color:#c2cadd}
@@ -138,7 +138,7 @@ dd {margin:0; font-size:clamp(21px,2vw,34px); font-variant-numeric:tabular-nums}
 @media(max-width:760px){
   :root {--bar:68px; --side:6vw}
   header {padding:0 4vw}
-  .mark,.mark svg {width:50px; height:50px}
+  .mark,.mark svg {width:56px; height:56px}
   .mark:after {content:"↓"; font-size:13px; margin-left:-10px; color:var(--accent)}
   .mark[href="#identity"]:after {content:"↑"}
   #next {display:none}
@@ -339,8 +339,8 @@ function signature(p) {
     if (!opacity && r.hasAttribute('display')) return;
     if (!opacity) { r.setAttribute('display','none'); return; }
     r.removeAttribute('display');
-    r.setAttribute('rx',35+j*growth*.21);
-    r.setAttribute('ry',25-16*growth+j*.25*growth);
+    r.setAttribute('rx',36+j*growth*.22);
+    r.setAttribute('ry',25-5*growth+j*.16*growth);
     r.setAttribute('transform','rotate('+j*(8.5+51.5*end)+' 50 50)');
     r.setAttribute('stroke-width',2.4-1.6*growth);
     r.setAttribute('opacity',opacity*(.97-.62*growth+.4*j/48));
