@@ -342,8 +342,9 @@ const group = mark.querySelector('g');
 const rings = [group.firstElementChild];
 while(rings.length < 48) rings.push(group.appendChild(rings[0].cloneNode()));
 function signature(p) {
-  const end = clamp((p-.76)/.19);
-  growth = p<=.76 ? (p/.76)**1.5 : (1-end)**2;
+  const smooth = t => t*t*t*(10+t*(-15+6*t));
+  const end = smooth(clamp((p-.76)/.24));
+  growth = p<=.76 ? smooth(clamp(p/.76)) : 1-end;
   const amount = 1+47*growth+2*end;
   rings.forEach((r,j) => {
     const opacity = clamp(amount-j);
