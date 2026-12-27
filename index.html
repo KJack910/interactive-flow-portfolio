@@ -343,11 +343,13 @@ const rings = [group.firstElementChild];
 while(rings.length < 48) rings.push(group.appendChild(rings[0].cloneNode()));
 function signature(p) {
   const smooth = t => t*t*t*(10+t*(-15+6*t));
-  const end = smooth(clamp((p-.76)/.24));
-  growth = p<=.76 ? smooth(clamp(p/.76)) : 1-end;
+  // Anchor the crest to the actual Creation chapter, not a fixed page percentage.
+  const peak = clamp(stops[sections.findIndex(s=>s.id==='creation')]/Math.max(1,stops.at(-1)),.5,.9);
+  const end = smooth(clamp((p-peak)/Math.max(.001,1-peak)));
+  growth = p<=peak ? smooth(clamp(p/peak)) : 1-end;
   const amount = 1+47*growth+2*end;
   rings.forEach((r,j) => {
-    const opacity = clamp(amount-j);
+    const opacity = j===0 ? 1 : smooth(clamp((amount-j+1)/2));
     if (!opacity && r.hasAttribute('display')) return;
     if (!opacity) { r.setAttribute('display','none'); return; }
     r.removeAttribute('display');
