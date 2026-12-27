@@ -170,6 +170,15 @@ dd {margin:0; font-size:clamp(21px,2vw,34px); font-variant-numeric:tabular-nums}
 @media(forced-colors:active){canvas {display:none}}
 
 #vision .closing-line{font:12px/1.8 monospace;letter-spacing:.08em;color:#a5baff;margin-top:30px}
+
+#methodology .philosophy-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;margin:28px 0}
+#methodology .philosophy-pair article{border-top:1px solid #849fef66;padding-top:16px}
+#methodology .philosophy-pair h3{font-size:clamp(18px,2.4vw,27px);margin:10px 0}
+#methodology .philosophy-pair p{font-size:15px;line-height:1.6}
+#methodology .method{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;counter-reset:step;max-width:460px}
+#methodology .method span{border-bottom:1px solid #ffffff30;padding:16px 0;counter-increment:step}
+#methodology .method span:before{content:"0" counter(step);color:#8296bc;font-size:10px;margin-right:12px}
+@media(max-width:760px){#methodology .philosophy-pair{grid-template-columns:1fr;gap:12px}}
 </style>
 </head>
 <body>
@@ -223,13 +232,7 @@ dd {margin:0; font-size:clamp(21px,2vw,34px); font-variant-numeric:tabular-nums}
     <a href="#creation"><small>05</small><span data-role="concept">Creation</span><span>Interactive experiences</span></a>
   </div>
 </section>
-<section id="methodology" data-name="Philosophy" data-view="1.3 -.18 .52" class="right">
-  <small>03 / Nature, art &amp; human thought</small>
-  <h2>Looking out.<br>Looking in<em>.</em></h2>
-  <p>When I watch ripples cross on water, my eye follows one of them until I lose it. I’m as curious about <span data-role="concept">the way I choose what to follow</span> as I am about the water.</p>
-  <p>That’s where introspection enters my work. I can notice a pattern, describe what I saw and leave a drawing or a piece of code for someone else to question. <span data-role="concept">Our ability to build on one another’s observations</span> fascinates me.</p>
-  <p>Games taught me to look at the timing of a response. <span data-role="hypothesis">A slight delay can make a movement feel heavy.</span> To create that feeling, I have to decide how quickly the movement starts, how far it travels and how it settles. Beauty shapes the rules I write.</p>
-</section>
+<section id="methodology" data-name="Philosophy" data-view="1.3 -.18 .52" class="right"><small>03 / NATURE, ART &amp; HUMAN THOUGHT</small><h2>Reality is a source<br>of possibilities.</h2><p class="lead" data-role="concept">Looking outward at nature and inward at human experience opens new ways of understanding what can be created.</p><p>I am fascinated by our capacity to reflect on experience, express abstract ideas and build upon the knowledge of previous generations. The cumulative organization of human knowledge offers an extraordinary source of possibilities.</p><p data-role="concept">Artistic beauty is part of construction, not merely its final appearance. Video games and digital experiences illustrate how imagination, aesthetic choices and technical structures can work together.</p><div class="philosophy-pair"><article><small>UNDERSTANDING</small><h3>Discover the principles.</h3><p data-role="action">Explore how a system works and what makes its behavior possible.</p></article><article><small>APPLICATION</small><h3>Discover what it can become.</h3><p data-role="action">Adapt those principles through practice, experimentation and creation.</p></article></div><p data-role="concept">Neither understanding nor application should overshadow the other. Each develops through the other.</p><div class="method"><span>Observe</span><span>Contemplate</span><span>Imagine</span><span>Structure</span><span>Build</span><span>Validate</span></div></section>
 <section id="toolbox" data-name="Principles" data-view="1.14 .06 .59" class="wide">
   <small>04 / Principles of creation</small>
   <h2>What drives my work<em>.</em></h2>
