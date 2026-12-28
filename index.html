@@ -338,7 +338,7 @@ let stops = [], chapter = -1, progress = 0, growth = 0, scene = 0;
 let width, height, journey, animation, last = 0, clock = 0;
 const pointer = {x:.74,y:.54,tx:.74,ty:.54,vx:0,vy:0,force:0,pressure:0,present:false};
 let press = null;
-const pulses = [], maxPulses = 4;
+const pulses = [];
 const pulseSpeed = 610; // CSS pixels per second, independent of render resolution.
 const mark = document.querySelector('.mark');
 const group = mark.querySelector('g');
@@ -554,7 +554,7 @@ function setPaused(value){
   $('strike').disabled=paused;
   $('motionNote').hidden=!paused;
   if(paused){cancelGesture(); pulses.length=0; pointer.force=pointer.pressure=pointer.vx=pointer.vy=0;}
-  last=0;
+  last=nextFrame=0;
   invalidate();
 }
 $('pause').onclick=()=>setPaused(!paused);
@@ -574,7 +574,6 @@ $('reset').onclick=()=>{
 };
 function pulse(x,y,strength=1) {
   if(paused)return;
-  if(pulses.length===maxPulses)pulses.shift();
   pulses.push({x,y,strength,start:clock,decay:Number($('decay').value)});
 }
 $('strike').onclick=()=>pulse(width<=760?.5:.74,config().center);
@@ -685,6 +684,8 @@ const gas=$('gas'), canvas=$('geometry');
 let ctx;
 let scale=matchMedia('(pointer:coarse)').matches?.34:.44;
 let software=false, drawnAt=-Infinity;
+let quality=0, nextFrame=0;
+const framePeriod=1000/60;
 function initVolume() {
   const gl=gas.getContext('webgl2',{alpha:false,antialias:false,depth:false});
   if(!gl) return null;
@@ -710,22 +711,12 @@ uniform vec3 uStreamPrimary[maxStreams];
 uniform vec3 uStreamSecondary[maxStreams];
 uniform vec2 uStreamMotion[maxStreams]; // speed, phase
 uniform float uGasTime;
-uniform vec4 uPulse[${maxPulses}]; // normalized origin, age, decay
-uniform float uGain[${maxPulses}];
-uniform int uPulseCount;
-uniform float uPressure;
-uniform float uCssScale;
-uniform float uSpeed;
 uniform int uFogDetail;
 uniform vec2 uViewportOriginPx;
 uniform vec2 uViewportSizePx;
 uniform vec2 uVirtualSizePx;
 uniform vec2 uReferenceSizePx;
 uniform vec2 uZoomOffset;
-uniform vec2 uPointer;
-uniform vec2 uFlow;
-uniform float uPointerStrength;
-uniform float uInteractionRadius;
 uniform float uZoom;
 
 vec2 fogAxis(float x, vec4 shape) {
@@ -805,7 +796,7 @@ vec4 sampleStream(vec3 p, int stream) {
     return vec4(lit * density, density);
 }
 
-// Intersect the stirred ray with a conservative box around the curved stream.
+// Intersect the ray with a conservative box around the curved stream.
 vec2 streamDepthRange(vec4 shape, vec2 center, float slopeY, vec2 axis, vec2 swing) {
     // fogAxis oscillates by at most 0.118 in Y and 0.220 in Z.
     // sampleStream's taper is at most 1 + 0.18 + 0.07.
@@ -831,53 +822,13 @@ void main() {
     vec2 image = vec2(world.x, -world.y) / reference;
     float camera = mix(0.60, 0.75, smoothstep(1.0, 3.5, uZoom));
     vec3 rayStep = vec3(image * camera, 1.0);
-    float openPath = 1.0;
-    vec2 stirring = vec2(0.0);
-    float shimmer = 0.0;
-    float radius = uInteractionRadius * uCssScale;
-    if (uPointerStrength > 0.0 || uPressure > 0.0) {
-        vec2 delta = (screen - uPointer) / radius;
-        float distance = dot(delta, delta);
-        float speed = length(uFlow);
-        vec2 direction = uFlow / max(speed, 0.001);
-        vec2 normal = vec2(-direction.y, direction.x);
-        vec2 trail = vec2(dot(delta, direction) + 0.46, dot(delta, normal)) * vec2(1.5, 6.2);
-        float incision = exp(-distance * 5.7) * 0.85
-            + exp(-dot(trail, trail)) * min(speed * 0.16, 1.0) * 0.72;
-        openPath -= clamp(incision * uPointerStrength, 0.0, 0.94);
-        vec2 swirl = delta * 0.55 + vec2(-delta.y, delta.x) * 0.77 + uFlow * 0.062;
-        stirring = vec2(swirl.x, -swirl.y) * (radius / (reference * uZoom))
-            * exp(-distance * 2.4) * min(uPointerStrength, 1.35);
-        float pull = uPressure * exp(-distance * 0.94);
-        vec2 eddy = -0.61 * delta + vec2(-delta.y,delta.x) * 0.81 + uFlow * 0.052;
-        stirring += vec2(eddy.x,-eddy.y) * pull * radius / (reference * uZoom);
-        shimmer += pull * 0.56;
-    }
-
-    // Use the same screen-space crest, delayed oscillation and damping as the cords.
-    for (int i=0; i<uPulseCount; ++i) {
-        vec4 wave = uPulse[i];
-        vec2 delta = (screen - wave.xy * uViewportSizePx) / uCssScale;
-        float d = sqrt(delta.x * delta.x + 144.0) - 12.0;
-        float t = wave.z - d / uSpeed;
-        float vertical = delta.y / (uInteractionRadius * 1.75);
-        float gain = uGain[i] * exp(-d / 520.0 - vertical * vertical);
-        float front = (d - wave.z * uSpeed) / (uInteractionRadius * 0.56);
-        float crest = exp(-front * front) * smoothstep(0.0,0.07,wave.z);
-        float wake = sin(t * 22.0) * smoothstep(0.0,0.045,t) * exp(-wave.w * max(0.0,t));
-        vec2 bend = vec2(0.18 * tanh(delta.x / 34.0) * crest, 0.31 * wake);
-        stirring += bend * gain * radius / (reference * uZoom);
-        shimmer += gain * (0.62 * crest + 0.29 * abs(wake));
-    }
-
     // Cull each stream's envelope, then integrate them together along each
     // perspective ray. Colors and extinction mix where densities overlap.
     int candidates = 0;
     float thickness = 0.0;
     vec2 occupiedDepth = vec2(1.0, -1.0);
-    // p.xy after stirring is center + slope * depth.
-    vec2 center = image - stirring;
-    vec2 slope = rayStep.xy - stirring * 0.5;
+    vec2 center = image;
+    vec2 slope = rayStep.xy;
     vec2 axis = fogAxis(center.x, vec4(0.0));
     // Sum amplitude * frequency for each component of fogAxis to bound
     // its change along X. Allow for float rounding of the animation phase.
@@ -890,7 +841,7 @@ void main() {
             continue;
         float limit = 0.225 + 0.255 * shape.z * shape.x;
         vec2 edges = image.y * (1.0 + camera * vec2(-limit, limit));
-        float extent = 0.17 + shape.z * 0.24 + abs(stirring.y) * 1.6;
+        float extent = 0.17 + shape.z * 0.24;
         if (min(edges.x, edges.y) + shape.y <= extent && max(edges.x, edges.y) + shape.y >= -extent) {
             // Keep the original step size and sample positions even when a
             // stream passes the broad test but misses the tighter bounds.
@@ -904,7 +855,7 @@ void main() {
         }
     }
     if (candidates == 0) {
-        oGas = vec4(0.009,0.015,0.035,1.0);
+        oGas = vec4(0.0,0.0,0.0,1.0);
         return;
     }
 
@@ -920,7 +871,6 @@ void main() {
         if (depth > occupiedDepth.y)
             break;
         vec3 p = vec3(image, 0.0) + rayStep * depth;
-        p.xy -= stirring * (1.0 + depth * 0.50);
         vec4 gas = vec4(0.0);
         // Keep all nine stream indices constant for uniform array lookups.
         // Accumulate in the original order, skipping streams outside the ray.
@@ -943,7 +893,7 @@ void main() {
         if ((candidates & (1 << 8)) != 0)
             gas += sampleStream(p, 8);
         if (gas.a > 0.0) {
-            float segmentTransmission = exp(-gas.a * distancePerStep * openPath);
+            float segmentTransmission = exp(-gas.a * distancePerStep);
             radiance += transmission * (1.0 - segmentTransmission) * gas.rgb / gas.a;
             transmission *= segmentTransmission;
             if (transmission < 0.025)
@@ -953,6 +903,56 @@ void main() {
     // Recover chroma after integrating overlapping streams along the ray.
     float luma = dot(radiance, vec3(0.2126,0.7152,0.0722));
     radiance = max(vec3(0.0), mix(vec3(luma),radiance,1.46)) * 1.16;
+    oGas = vec4(radiance,transmission);
+}`;
+
+  // Warp the cached volume independently from the expensive ray march.
+  const composite=`#version 300 es
+precision highp float;
+uniform sampler2D uVolume;
+uniform sampler2D uField;
+uniform vec2 uSize;
+uniform vec2 uViewport;
+uniform vec2 uPointer;
+uniform vec2 uFlow;
+uniform float uPressure;
+uniform float uPointerStrength;
+uniform float uInteractionRadius;
+out vec4 oGas;
+void main(){
+    vec2 uv = gl_FragCoord.xy / uSize;
+    vec2 screen = vec2(uv.x,1.0-uv.y) * uViewport;
+    float openPath = 1.0;
+    vec2 stirring = vec2(0.0);
+    float shimmer = 0.0;
+    float radius = uInteractionRadius;
+    if (uPointerStrength > 0.0 || uPressure > 0.0) {
+        vec2 delta = (screen - uPointer) / radius;
+        float distance = dot(delta, delta);
+        float speed = length(uFlow);
+        vec2 direction = uFlow / max(speed, 0.001);
+        vec2 normal = vec2(-direction.y, direction.x);
+        vec2 trail = vec2(dot(delta, direction) + 0.46, dot(delta, normal)) * vec2(1.5, 6.2);
+        float incision = exp(-distance * 5.7) * 0.85
+            + exp(-dot(trail, trail)) * min(speed * 0.16, 1.0) * 0.72;
+        openPath -= clamp(incision * uPointerStrength, 0.0, 0.94);
+        vec2 swirl = delta * 0.55 + vec2(-delta.y, delta.x) * 0.77 + uFlow * 0.062;
+        stirring = swirl * radius
+            * exp(-distance * 2.4) * min(uPointerStrength, 1.35);
+        float pull = uPressure * exp(-distance * 0.94);
+        vec2 eddy = -0.61 * delta + vec2(-delta.y,delta.x) * 0.81 + uFlow * 0.052;
+        stirring += eddy * pull * radius;
+        shimmer += pull * 0.56;
+    }
+
+    vec2 dims = vec2(textureSize(uField,0));
+    vec3 wave = texture(uField, (screen/uViewport*(dims-1.0)+0.5)/dims).rgb;
+    stirring += wave.xy;
+    shimmer += wave.z;
+    vec2 source = uv - vec2(stirring.x,-stirring.y) / uViewport;
+    vec4 fog = texture(uVolume,source);
+    float transmission = mix(1.0,fog.a,openPath);
+    vec3 radiance = fog.rgb * openPath;
     // Only illuminate existing gas. Empty space and text retain their contrast.
     radiance *= 1.0 + min(shimmer, 0.92);
     radiance += vec3(0.11 * (1.0-transmission) * min(shimmer,1.0));
@@ -962,8 +962,7 @@ void main() {
     oGas = vec4(radiance + vec3(0.009,0.015,0.035)*transmission, 1.0);
 }`;
 
-  const pr=gl.createProgram();
-  function attach(type,src) {
+  function attach(pr,type,src) {
     const shader=gl.createShader(type);
     gl.shaderSource(shader,src);
     gl.compileShader(shader);
@@ -971,11 +970,15 @@ void main() {
     gl.attachShader(pr,shader);
     gl.deleteShader(shader);
   }
-  attach(gl.VERTEX_SHADER,vs);
-  attach(gl.FRAGMENT_SHADER,fs);
-  gl.linkProgram(pr);
-  if(!gl.getProgramParameter(pr,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(pr));
-  gl.useProgram(pr);
+  function program(fragment){
+    const pr=gl.createProgram();
+    attach(pr,gl.VERTEX_SHADER,vs);
+    attach(pr,gl.FRAGMENT_SHADER,fragment);
+    gl.linkProgram(pr);
+    if(!gl.getProgramParameter(pr,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(pr));
+    return pr;
+  }
+  const base=program(fs), warp=program(composite);
   gl.bindVertexArray(gl.createVertexArray());
   const noise=randomEngine(0x584d4246);
   const bytes=new Uint8Array(64**3);
@@ -984,35 +987,50 @@ void main() {
   gl.bindTexture(target,gl.createTexture());
   gl.texImage3D(target,0,gl.R8,64,64,64,0,gl.RED,gl.UNSIGNED_BYTE,bytes);
   for(const param of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(target,param,gl.LINEAR);
-  const uniforms=new Map();
-  function loc(name){
-    if(!uniforms.has(name))uniforms.set(name,gl.getUniformLocation(pr,'u'+name));
-    return uniforms.get(name);
+  const framebuffer=gl.createFramebuffer();
+  function texture(unit){
+    gl.activeTexture(gl.TEXTURE0+unit);
+    const tex=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,tex);
+    for(const param of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,param,gl.LINEAR);
+    for(const param of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,param,gl.CLAMP_TO_EDGE);
+    return tex;
   }
+  const cache=texture(1);
+  texture(2);
+  gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA16F,columns+1,rows+1);
+  const uniforms=pr=>{
+    const map=new Map();
+    return name=>{
+      if(!map.has(name))map.set(name,gl.getUniformLocation(pr,'u'+name));
+      return map.get(name);
+    };
+  };
+  const loc=uniforms(base), post=uniforms(warp);
   const f=(k,v)=>gl.uniform1f(loc(k),v), pair=(k,x,y)=>gl.uniform2f(loc(k),x,y);
+  gl.useProgram(base);
   gl.uniform1i(loc('FogNoise'),0);
-  f('Speed',pulseSpeed);
   pair('ViewportOriginPx',0,0);
-  return ({zoom,offset,center,count,energy,colors,radius,profiles})=>{
-    const w=gas.width,h=gas.height;
-    gl.viewport(0,0,w,h);
+  gl.useProgram(warp);
+  gl.uniform1i(post('Volume'),1);
+  gl.uniform1i(post('Field'),2);
+  let cachedW=0,cachedH=0,hadWaves=true;
+  function paint({zoom,offset,center,count,energy,colors,profiles},w,h){
+    gl.useProgram(base);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,framebuffer);
+    if(w!==cachedW || h!==cachedH){
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D,cache);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,cache,0);
+      cachedW=w; cachedH=h;
+    }
     gl.uniform1i(loc('StreamCount'),count);
     gl.uniform1i(loc('FogDetail'),scale>.3?1:0);
     f('GasTime',clock);
     f('Zoom',zoom);
     pair('ZoomOffset',(.5+offset-zoom*.5)*w,(center-zoom*.5)*h);
     for(const key of ['ViewportSizePx','VirtualSizePx','ReferenceSizePx'])pair(key,w,h);
-    pair('Pointer',pointer.x*w,pointer.y*h);
-    pair('Flow',pointer.vx,pointer.vy);
-    f('PointerStrength',pointer.force);
-    f('Pressure',pointer.pressure);
-    f('CssScale',h/height);
-    f('InteractionRadius',radius);
-    gl.uniform1i(loc('PulseCount'),pulses.length);
-    pulses.forEach(({x,y,start,decay,strength},i)=>{
-      gl.uniform4f(loc('Pulse['+i+']'),x,y,clock-start,decay);
-      f('Gain['+i+']',strength);
-    });
     const shape=[],primary=[],secondary=[],motion=[];
     for(let j=0;j<count;j++){
       const tone=colors[j%colors.length];
@@ -1029,6 +1047,26 @@ void main() {
     gl.uniform3fv(loc('StreamSecondary[0]'),secondary);
     gl.uniform2fv(loc('StreamMotion[0]'),motion);
     gl.drawArrays(gl.TRIANGLES,0,3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  }
+  return (params,refresh=true)=>{
+    const w=gas.width,h=gas.height;
+    gl.viewport(0,0,w,h);
+    if(refresh || w!==cachedW || h!==cachedH)paint(params,w,h);
+    gl.useProgram(warp);
+    if(pulses.length || hadWaves){
+      gl.activeTexture(gl.TEXTURE2);
+      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,columns+1,rows+1,gl.RGBA,gl.FLOAT,field);
+      hadWaves=pulses.length>0;
+    }
+    gl.uniform2f(post('Size'),w,h);
+    gl.uniform2f(post('Viewport'),width,height);
+    gl.uniform2f(post('Pointer'),pointer.x*width,pointer.y*height);
+    gl.uniform2f(post('Flow'),pointer.vx,pointer.vy);
+    gl.uniform1f(post('PointerStrength'),pointer.force);
+    gl.uniform1f(post('Pressure'),pointer.pressure);
+    gl.uniform1f(post('InteractionRadius'),params.radius);
+    gl.drawArrays(gl.TRIANGLES,0,3);
   };
 }
 let volume;
@@ -1044,14 +1082,14 @@ gas.addEventListener('webglcontextlost',event=>{
 });
 gas.addEventListener('webglcontextrestored',restore);
 function resizeGas() {
-  const factor=Math.min(scale,Math.sqrt(420000/(width*height)));
+  const factor=Math.min(scale,Math.sqrt(360000/(width*height)))*[1,.80,.62][quality];
   drawnAt=-Infinity;
   gas.width=Math.max(1,Math.round(width*factor));
   gas.height=Math.max(1,Math.round(height*factor));
 }
 function resize(){
   width=innerWidth; height=innerHeight;
-  const dpr=Math.min(devicePixelRatio,1.8);
+  const dpr=Math.min(devicePixelRatio,1.8,Math.sqrt(3200000/(width*height)));
   canvas.width=width*dpr; canvas.height=height*dpr;
   ctx.setTransform(dpr,0,0,dpr,0,0);
   glow.width=240;
@@ -1110,7 +1148,56 @@ function css(c,light=0){
 // The 2D path uses a small offscreen glow buffer to avoid stroking
 // full-viewport translucent paths on devices without hardware support.
 const glow=document.createElement('canvas'), haze=glow.getContext('2d',{willReadFrequently:true});
-const columns=256;
+// Every active click adds to one displacement map, shared by both renderers.
+// The shader cost stays constant regardless of the number of wave fronts.
+const columns=256, rows=32, stride=(columns+1)*4;
+const field=new Float32Array(stride*(rows+1)), vertical=new Float32Array(rows+1);
+function buildField(radius){
+  field.fill(0);
+  if(!pulses.length)return;
+  const dx=width/columns,dy=height/rows;
+  for(const w of pulses){
+    const age=clock-w.start, x=w.x*width, y=w.y*height;
+    const reach=Math.min(age*pulseSpeed+radius*1.7+12,1912);
+    const left=Math.max(0,Math.floor((x-reach)/dx));
+    const right=Math.min(columns,Math.ceil((x+reach)/dx));
+    const top=Math.max(0,Math.floor((y-5*radius)/dy));
+    const bottom=Math.min(rows,Math.ceil((y+5*radius)/dy));
+    for(let j=top;j<=bottom;j++){
+      const v=(j*dy-y)/(radius*1.75);
+      vertical[j]=w.strength*exp(-v*v);
+    }
+    const attack=ease(clamp(age/.07));
+    for(let i=left;i<=right;i++){
+      const delta=i*dx-x, d=Math.sqrt(delta*delta+144)-12;
+      const t=age-d/pulseSpeed, front=t*pulseSpeed/(radius*.56);
+      if(t*w.decay>6 && front>3)continue;
+      const gain=exp(-d/520);
+      const crest=exp(-front*front)*attack*gain;
+      const wake=t>0?sin(t*22)*ease(clamp(t/.045))*exp(-w.decay*t)*gain:0;
+      const sx=.18*Math.tanh(delta/34)*crest, sy=-.31*wake, glow=.62*crest+.29*abs(wake);
+      for(let j=top,k=top*stride+4*i;j<=bottom;j++,k+=stride){
+        const v=vertical[j];
+        field[k]+=sx*v;
+        field[k+1]+=sy*v;
+        field[k+2]+=glow*v;
+      }
+    }
+  }
+  // Soft compression keeps repeated clicks legible without discarding any wave.
+  for(let k=0;k<field.length;k+=4){
+    const x=field[k],y=field[k+1];
+    const scale=radius/Math.sqrt(1+1.6*(x*x+y*y));
+    field[k]=x*scale;
+    field[k+1]=y*scale;
+    field[k+2]=field[k+2]/(1+.48*field[k+2]);
+  }
+}
+function sampleField(i,y,axis){
+  const row=clamp(y/height)*rows, j=Math.min(rows-1,row|0);
+  const k=j*stride+i*4+axis;
+  return mix(field[k],field[k+stride],row-j);
+}
 const point=(line,u)=>{
   const x=clamp(u)*columns,i=Math.min(columns-1,x|0);
   return mix(line[i],line[i+1],x-i);
@@ -1128,30 +1215,85 @@ function deform(u,y,radius,lane,i) {
     lift=(.36*dy+.42*dx)*hover+(-.61*dy+.81*dx+radius*pointer.vy*.052)*pull;
     flare=pull*.69;
   }
-  for(const w of pulses){
-    const delta=(u-w.x)*width, d=Math.sqrt(delta*delta+144)-12, age=clock-w.start;
-    const t=age-d/pulseSpeed;
-    if(t<-.003*radius || d>1900)continue;
-    const vertical=(y-w.y*height)/(1.75*radius);
-    const gain=w.strength*exp(-d/520-vertical*vertical);
-    const front=t*pulseSpeed/(radius*.56);
-    const crest=exp(-front*front)*ease(clamp(age/.07));
-    const wake=t>0?sin(t*22)*ease(clamp(t/.045))*exp(-w.decay*t):0;
-    shift+=radius*.18*Math.tanh(delta/34)*crest*gain;
-    lift-=radius*.31*wake*gain;
-    flare+=(.62*crest+.29*abs(wake))*gain;
+  if(pulses.length){
+    shift+=sampleField(i,y,0);
+    lift+=sampleField(i,y,1);
+    flare+=sampleField(i,y,2);
   }
   lane.shift[i]=shift;
   lane.line[i]=y+lift;
   lane.flare[i]=clamp(flare);
 }
+// The orbit, spiral and lattice from v0.21 share stable particle indices.
+// Each chapter frames its figure on the open side of the text.
+const formations=['orbit','spiral','rings','grid','orbit','spiral','lab','rings','grid','spiral','orbit','rings'];
+const anchors=[.765,.75,.68,.25,.68,.755,.255,.75,.25,.75,.5,.75];
+function formation(kind,j,time,structure){
+  const arm=j%3;
+  const u=(Math.floor(j/3)*.61803398875+.003)%1, a=2*PI*u+.19*time+arm*.31;
+  const r=Math.sqrt(u);
+  if(kind==='spiral'){
+    const distance=Math.sqrt((Math.floor(j/2)*.61803398875+.003)%1);
+    const theta=2.7*PI*distance+(j%2)*PI-.26*time;
+    return [cos(theta)*distance,sin(theta)*distance*.86];
+  }
+  if(kind==='grid'||kind==='lab'){
+    const side=width<760?8:11;
+    const slot=(j*37)%(side*side), layer=Math.floor(j/(side*side));
+    const x=(slot%side-(side-1)/2+layer*.38)*1.58/side;
+    const y=(Math.floor(slot/side)-(side-1)/2+layer*.38)*1.58/side;
+    const tilt=.13*sin(time*.27);
+    const order=kind==='lab'?structure:1;
+    return [mix(cos(a+arm*1.78)*r,x-y*tilt,order),mix(.55*sin(a+arm*1.78)*r,y+x*tilt,order)];
+  }
+  if(kind==='rings'){
+    const rad=.52+.22*arm;
+    return [cos(a)*rad,sin(a)*rad*.80];
+  }
+  const theta=arm*PI/3+.09*time, x=cos(a), y=.4*sin(a);
+  return [x*cos(theta)-y*sin(theta),x*sin(theta)+y*cos(theta)];
+}
+const guides=Array.from({length:6},()=>({
+  line:new Float32Array(columns+1),shift:new Float32Array(columns+1),flare:new Float32Array(columns+1)
+}));
+// Neighbours along each curve are stable even as the particle budget changes.
+function curveOrder(arms){
+  const key=i=>Math.floor(i/arms)*.61803398875%1;
+  return Array.from({length:arms},(_,arm)=>Array.from({length:Math.ceil(particles.length/(3*arms))},
+    (_,n)=>n*arms+arm).sort((a,b)=>key(a)-key(b)));
+}
+const spiralOrder=curveOrder(2), ringOrder=curveOrder(3);
+const dotsX=new Float32Array(Math.ceil(particles.length/3)),dotsY=new Float32Array(dotsX.length);
+function traceFormation(kind,opacity,amount,color,R){
+  if(opacity<.02 || amount<36 || kind==='grid' || kind==='lab')return;
+  const spiral=kind==='spiral';
+  ctx.strokeStyle=css(color,.52);
+  ctx.lineWidth=.68;
+  ctx.globalAlpha=.24*opacity;
+  ctx.beginPath();
+  for(const arm of spiral?spiralOrder:ringOrder){
+    let prev=-1,first=-1;
+    for(const j of arm){
+      if(j>=amount)continue;
+      if(first<0)first=j;
+      const x=dotsX[j], y=dotsY[j];
+      if(prev>=0 && Math.hypot(x-dotsX[prev],y-dotsY[prev])<R*.33)ctx.lineTo(x,y);
+      else ctx.moveTo(x,y);
+      prev=j;
+    }
+    if(!spiral && prev>=0 && Math.hypot(dotsX[first]-dotsX[prev],dotsY[first]-dotsY[prev])<R*.33)
+      ctx.lineTo(dotsX[first],dotsY[first]);
+  }
+  ctx.stroke();
+}
+const cordWave=new Float32Array(columns+1), cordQuad=new Float32Array(columns+1);
+const cordRadius=new Float32Array(columns+1), cordOpening=new Float32Array(columns+1);
 function drawField({zoom,center,offset,count,colors,structure,energy,radius,profiles}) {
   ctx.clearRect(0,0,width,height);
   const size=Math.min(height,width*.92)*zoom;
   const base=height*center;
   const power=growth*.7+.3, spread=structure*.95+.17;
-  const lanes=[];
-  const samples=width<760||!volume||software?128:columns;
+  const samples=width<=1600||!volume||software||quality>0?128:columns;
   if(!volume) {
     haze.clearRect(0,0,glow.width,glow.height);
     haze.globalCompositeOperation='lighter';
@@ -1161,10 +1303,8 @@ function drawField({zoom,center,offset,count,colors,structure,energy,radius,prof
   for(let l=0;l<count;l++) {
     const lane=l-(count-1)/2;
     const seed=[.46,.18,.76,.30,.87][l], phase=.2+seed*3.8,v=.25+seed*2.4;
-    const line=new Float32Array(columns+1);
-    const shift=new Float32Array(columns+1), flare=new Float32Array(columns+1);
-    const guide={line,shift,flare,phase,v};
-    lanes.push(guide);
+    const guide=guides[l], {line,shift,flare}=guide;
+    guide.phase=phase; guide.v=v;
     const color=colors[l%colors.length];
     for(let i=0;i<=columns;i++){
       const u=i/columns, x=(u-.5-offset)/zoom;
@@ -1193,41 +1333,71 @@ function drawField({zoom,center,offset,count,colors,structure,energy,radius,prof
     }
     // Draw the same family of phased cords in each stream. Entropy's
     // bundle/parent, focus, arch and opposing helices drive displacement.
-    const threads=!volume||software?24:width<760?32:48;
+    // A guide's oscillators are shared by all its strands.
+    for(let i=0;i<=samples;i++){
+      const along=(i/samples-.5)*1.15;
+      const a=12.56637*along+.81*l-1.65*time;
+      cordWave[i]=sin(a); cordQuad[i]=cos(a);
+      const drift=sin(6.28318*along+.63*time+l);
+      const focus=(.5+.5*cos(18.84956*along+1.4*drift+.7*l))**4;
+      cordRadius[i]=.43*(1-.94*focus);
+      cordOpening[i]=.018+.115*(.5+.5*sin(a*.6+l+time*.4))**2;
+    }
+    const threads=!volume||software||quality===2?24:width<760||quality===1?32:48;
     const e=clamp(.28+growth*.72);
     const gather=clamp((.6-e)*3.2);
     for(let j=0;j<threads;j++){
       const fan=2*(j+.5)/threads-1, polarity=j%2?-1:1;
       const bundle=Math.floor(j/4)*2.39996, parent=Math.floor(j/8)*2.39996;
       const ay=mix(sin(bundle),sin(parent),gather), az=mix(cos(bundle),cos(parent),gather);
-      const oscillator=j*2.39996+.7*time;
+      const oscillator=j*2.39996+.7*time, os=sin(oscillator),oc=cos(oscillator);
       ctx.strokeStyle=css(color,j%8===0?.71:.21);
       ctx.lineWidth=j%8===0?1.12:.72;
       ctx.globalAlpha=(j%8===0?.53:.23)*(.68+.32*power)*(1-.32*abs(fan));
       ctx.beginPath();
       for(let i=0;i<=samples;i++){
-        const u=i/samples,along=(u-.5)*1.15;
-        const a=12.56637*along+.81*l-1.65*time;
-        const wave=sin(a),quad=cos(a),drift=sin(6.28318*along+.63*time+l);
-        const focus=(.5+.5*cos(18.84956*along+1.4*drift+.7*l))**4;
+        const u=i/samples,wave=cordWave[i],quad=cordQuad[i];
         const arch=wave*az+quad*ay, depth=quad*az-wave*ay;
-        const orbit=sin(a+oscillator),radius=.43*(1-.94*focus);
+        const orbit=wave*oc+quad*os,orbitRadius=cordRadius[i];
         const helix=wave+.35*fan*quad+.08*orbit;
-        const braid=.40*arch+.035*polarity*depth+.39*polarity*helix+radius*orbit;
-        const opening=.018+.115*(.5+.5*sin(a*.6+l+time*.4))**2;
+        const braid=.40*arch+.035*polarity*depth+.39*polarity*helix+orbitRadius*orbit;
+        const opening=cordOpening[i];
         const displacement=spread*(opening*fan+.102*power*braid);
         const idx=i*columns/samples, glowAt=flare[idx];
         ctx.lineTo(u*width+shift[idx]*(1+.17*fan),
-          line[idx]+size*displacement*(1+.58*glowAt)+radius*.12*glowAt*depth);
+          line[idx]+size*displacement*(1+.58*glowAt)+orbitRadius*.12*glowAt*depth);
       }
       ctx.stroke();
     }
   }
   // ParticleMotion::basePose with the guide sampled in viewport space.
   const budget=Math.floor((width<760?375:760)*($('density').value/100)*(.66+.34*growth));
+  const k=Math.min(formations.length-2,Math.floor(scene)), blend=scene-k;
+  const cx=width*(width<=760?.5:mix(anchors[k],anchors[k+1],blend));
+  const R=Math.min(width*(width<=760?.34:.205),height*.30);
+  const target=guides[5];
+  const tints=colors.map(c=>Array.from({length:17},(_,j)=>css(c,.54+.38*j/16)));
   for(let i=0;i<budget;i++){
     const {a,b,c,seed}=particles[i], l=Math.floor(seed*count);
-    const {line,phase,v,shift,flare}=lanes[l];
+    const tint=tints[l%colors.length];
+    if(i%3===0){
+      const j=i/3;
+      const start=formation(formations[k],j,time,structure);
+      const end=blend?formation(formations[k+1],j,time,structure):start;
+      const px=cx+R*mix(start[0],end[0],blend);
+      const py=base+R*mix(start[1],end[1],blend);
+      const u=px/width, idx=Math.round(clamp(u)*columns);
+      deform(u,py,radius,target,idx);
+      const light=target.flare[idx];
+      ctx.globalAlpha=clamp(.56+.36*a+.3*light);
+      ctx.fillStyle=tint[Math.round(7+light*9)];
+      ctx.beginPath();
+      dotsX[j]=px+target.shift[idx]; dotsY[j]=target.line[idx];
+      ctx.arc(dotsX[j],dotsY[j],(1.05+.68*a+.67*light)*(width<760?.84:1),0,PI*2);
+      ctx.fill();
+      continue;
+    }
+    const {line,phase,v,shift,flare}=guides[l];
     const travel=b*50+time*(.055+a*.035);
     const u=1.15-(travel%1)*1.3+.0175*sin(time*.9+b*15+a*9);
     const angle=time*(.22+a*.13)+a*19.7+b*13.1;
@@ -1239,9 +1409,12 @@ function drawField({zoom,center,offset,count,colors,structure,energy,radius,prof
     const px=x*width+point(shift,x)*(1.12+.6*b);
     const y=point(line,x)+dy*size*depth*(.72+spread*.32)*(1+.56*gleam);
     ctx.globalAlpha=clamp(.23+.6*a+.48*gleam)*clamp(8*Math.min(x,1-x));
-    ctx.fillStyle=css(colors[l%colors.length],.54+.38*gleam);
+    ctx.fillStyle=tint[Math.round(gleam*16)];
     ctx.beginPath(); ctx.arc(px,y,(.4+a**5*1.36+.84*gleam)*depth,0,PI*2); ctx.fill();
   }
+  const shaped=Math.ceil(budget/3);
+  traceFormation(formations[k],1-ease(clamp(blend*2)),shaped,colors[0],R);
+  traceFormation(formations[k+1],ease(clamp(blend*2-1)),shaped,colors[0],R);
   ctx.globalAlpha=1;
   if(!volume)ctx.drawImage(glow,0,0,width,height);
   ctx.globalCompositeOperation='source-over';
@@ -1254,35 +1427,40 @@ function frame(now) {
   animation=null;
   if(document.hidden)return;
   const dt=last?now-last:0;
-  // Give gestures a higher refresh rate without doubling the idle cost.
-  const active=!!press || pointer.pressure>.01 || pulses.some(w=>clock-w.start<1.6);
-  if(!paused && last && dt<(active?15:31)){invalidateFrame();return;}
+  // Absolute deadlines avoid dropping to 48 fps on a 144 Hz display.
+  if(!paused && now+.6<nextFrame){invalidateFrame();return;}
   if(!paused){
+    if(!nextFrame || now-nextFrame>=framePeriod)nextFrame=now;
+    nextFrame+=framePeriod;
     const sec=Math.min(.08,dt/1000);
     clock+=sec;
     advanceGesture(sec);
-    if(volume&&dt>0){
+    if(dt>0){
       elapsed+=dt; frameCount++;
-      if(elapsed>1800){
-        if(frameCount*1000/elapsed<22 && scale>.18){scale=Math.max(.18,scale-.08);resizeGas();}
+      if(elapsed>=1500){
+        if(frameCount*1000/elapsed<55 && quality<2){
+          quality++;
+          resizeGas();
+        }
         elapsed=frameCount=0;
       }
     }
   }
   last=now;
   const params=config();
-  // On software renderers keep the last volume while travelling.
-  // The inexpensive ribbons and the signature still follow every frame.
-  if(volume && (!software || paused || (!journey && now-drawnAt>=(active?65:220)))) {
-    volume(params);
-    drawnAt=now;
+  buildField(params.radius);
+  if(volume){
+    const interval=software?180:journey?framePeriod:framePeriod*(2+quality);
+    const refresh=paused || now-drawnAt>=interval-1;
+    volume(params,refresh);
+    if(refresh)drawnAt=now;
   }
   drawField(params);
   if(!paused)invalidateFrame();
 }
 function invalidateFrame(){if(!animation)animation=requestAnimationFrame(frame);}
 document.addEventListener('visibilitychange',()=>{
-  last=0;
+  last=nextFrame=0;
   if(document.hidden){cancelGesture();cancelAnimationFrame(animation);animation=null;}
   else invalidate();
 });
